@@ -1,7 +1,7 @@
 ---
 type: map
 title: Compiled Sources
-updated: 2026-08-26
+updated: 2026-11-30
 ---
 
 # Compiled Sources
@@ -22,3 +22,7 @@ ISBN 完全一致的 WeRead 分支由书籍目录动态推导；不同版本、�
 - `agents/schema/page-types/source-link.md`
 - `agents/schema/workflows/media-catalog.md`
 - `agents/schema/sources/identity-resolution.md`
+
+## 语言学习
+
+- [[wiki/sources/日语餐厅会话学习笔记|日语餐厅会话学习笔记]]

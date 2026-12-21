@@ -153,10 +153,27 @@ async function coverUrl(page) {
   return "";
 }
 
-const doubanPages = dv
+const sourcePages = dv
   .pages(`"${config.folder}"`)
   .where((page) => stringValue(page.type) === mediaType)
   .array();
+
+// A later title-only sync can recreate a book already imported with an ID suffix.
+const latestBooks = new Map();
+const editionCovers = new Map();
+if (mediaType === "book") {
+  for (const page of sourcePages) {
+    const id = idValue(page.doubanId);
+    if (!id) continue;
+    if (page.file.name.endsWith(`-${id}`)) editionCovers.set(id, page);
+    const previous = latestBooks.get(id);
+    if (!previous || page.file.mtime > previous.file.mtime) latestBooks.set(id, page);
+  }
+}
+const doubanPages = sourcePages.filter((page) => {
+  const latest = latestBooks.get(idValue(page.doubanId));
+  return !latest || latest === page;
+});
 
 const wereadPages = mediaType === "book"
   ? dv.pages('"raws/WeRead"').where((page) => idValue(page.bookId)).array()
@@ -239,7 +256,7 @@ const items = await Promise.all(doubanPages.map(async (page) => {
     collectionDate: page.collectionDate,
     match,
     notes,
-    cover: await coverUrl(page),
+    cover: await coverUrl(editionCovers.get(doubanId) || page),
     searchText: `${title} ${creatorText(page)} ${stringValue(page.originalTitle)} ${doubanId}`.toLocaleLowerCase(),
   };
 }));
