@@ -221,3 +221,33 @@ test("unfinished level-2 sub-todos under a closed parent step do not block Daily
   assert.equal(failReport.closeable, false);
   assert.equal(failReport.unresolved.length, 1);
 });
+
+test("groupDeadlines reminds open cycle groups due today or expired with unfinished member tasks without blocking close", t => {
+  const root = mkdtempSync(join(tmpdir(), "group-ddl-review-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "workspace/tasks"), { recursive: true });
+  mkdirSync(join(root, "workspace/task-groups"), { recursive: true });
+  writeFileSync(join(root, "workspace/tasks/TASK-202612-001.md"), "---\ntype: task\ntitle: 活跃任务A\nstatus: active\ncreated: 2026-10-01\n---\n## Todo\n");
+  writeFileSync(join(root, "workspace/tasks/TASK-202612-002.md"), "---\ntype: task\ntitle: 已完成任务B\nstatus: done\ncreated: 2026-10-01\nclosed: 2026-10-02\n---\n## Todo\n");
+  writeFileSync(join(root, "workspace/task-groups/GROUP-20261001-due.md"), "---\ntype: task-group\ntitle: 10.22迭代\nstatus: open\ncreated: 2026-10-01\nstart: 2026-10-01\nend: 2026-10-03\ntasks:\n  - \"[[workspace/tasks/TASK-202612-001]]\"\n  - \"[[workspace/tasks/TASK-202612-002]]\"\n---\n");
+  writeFileSync(join(root, "workspace/task-groups/GROUP-20261001-expired.md"), "---\ntype: task-group\ntitle: 过期旧组\nstatus: open\ncreated: 2026-10-01\nstart: 2026-10-01\nend: 2026-10-02\ntasks: []\n---\n");
+  writeFileSync(join(root, "workspace/task-groups/GROUP-20261001-long.md"), "---\ntype: task-group\ntitle: 长期组\nkind: long-term\nstatus: open\ncreated: 2026-10-01\nstart: 2026-10-01\nend:\ntasks: []\n---\n");
+  writeFileSync(join(root, "workspace/task-groups/GROUP-20261001-future.md"), "---\ntype: task-group\ntitle: 未来组\nstatus: open\ncreated: 2026-10-01\nstart: 2026-10-01\nend: 2026-10-10\ntasks: []\n---\n");
+  writeFileSync(join(root, "workspace/task-groups/GROUP-20261001-closed.md"), "---\ntype: task-group\ntitle: 已关闭组\nstatus: closed\nclosed: 2026-10-02\ncreated: 2026-10-01\nstart: 2026-10-01\nend: 2026-10-03\ntasks: []\n---\n");
+  const file = join(root, "workspace", "daily.md");
+  const markdown = header + "> [!note] 今日心情\n> 🙂" + done;
+  writeFileSync(file, markdown);
+  const res = spawnSync(process.execPath, [script, "--file", file, "--format", "json"], { encoding: "utf8" });
+  assert.equal(res.status, 0);
+  const report = JSON.parse(res.stdout);
+  assert.equal(report.closeable, true);
+  assert.deepEqual(report.groupDeadlines.map(g => [g.title, g.state, g.unfinished.map(x => x.title)]), [
+    ["10.22迭代", "今日到期", ["活跃任务A"]],
+    ["过期旧组", "已过期", []],
+  ]);
+  const md = spawnSync(process.execPath, [script, "--file", file, "--format", "markdown"], { encoding: "utf8" });
+  assert.match(md.stdout, /关注组 今日到期（2026-10-03） 10\.22迭代（未闭环 1 项：活跃任务A）/);
+  writeFileSync(file, markdown.replace("status: open", "status: closed"));
+  const closed = JSON.parse(spawnSync(process.execPath, [script, "--file", file, "--format", "json"], { encoding: "utf8" }).stdout);
+  assert.deepEqual(closed.groupDeadlines, []);
+});

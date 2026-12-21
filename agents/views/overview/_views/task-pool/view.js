@@ -51,7 +51,7 @@ try {
     let all;
     if (service) all = (await service.readGroups()).map(r => r.group);
     else all = [...dv.pages('"workspace/task-groups"')].filter(g => g.type === "task-group").map(g => model.group({
-      type: g.type, title: g.title, status: g.status, created: dateKey(g.created), start: dateKey(g.start), end: dateKey(g.end), closed: dateKey(g.closed),
+      type: g.type, title: g.title, kind: g.kind, status: g.status, created: dateKey(g.created), start: dateKey(g.start), end: dateKey(g.end), closed: dateKey(g.closed),
       tasks: [...(g.tasks || [])].map(t => typeof t === "string" ? t : t.path)
     }, g.file.path));
     groups = manage ? all.sort((a, b) => a.path.localeCompare(b.path)) : model.activeGroups(all, date);
@@ -63,13 +63,16 @@ try {
 } catch (error) { el("p", `关注组读取失败：${error.message}。全量任务仍可查看。`); }
 
 function groupSection(group, parent) {
-  const section = el("details", "", parent); section.open = group.status === "open";
+  const expired = group.status === "open" && group.kind !== "long-term" && group.end && group.end < date;
+  const section = el("details", "", parent); section.open = group.status === "open" && !expired;
   const members = new Set(group.tasks), visible = pool.filter(t => members.has(t.path));
-  el("summary", `${group.title} · ${group.status === "closed" ? "已关闭" : group.start > date ? "未开始" : "关注中"} · ${group.tasks.length} 项`, section);
+  const state = group.status === "closed" ? "已关闭" : group.start > date ? "未开始" : expired ? "已过期" : "关注中";
+  const range = model.groupRangeLabel(group, date);
+  el("summary", `${group.title} · 📅 ${range} · ${state} · ${group.tasks.length} 项`, section);
   const controls = el("div", "", section); controls.className = "task-group-toolbar";
   link(controls, "组记录", group.path);
-  el("span", `${group.start}${group.end ? ` ～ ${group.end}` : "起"}${group.closed ? ` · ${group.closed} 关闭` : ""}`, controls);
-  if (live && group.status === "open" && group.end && group.end < date) el("p", "已过预计结束日期，可继续关注或手动关闭。", section);
+  el("span", `${group.kind === "long-term" ? "长期组" : `${group.start}${group.end ? ` ～ ${group.end}` : "起"}`}${group.closed ? ` · ${group.closed} 关闭` : ""}`, controls);
+  if (live && expired) el("p", "已过结束日期，已自动移出当前 Daily 续入范围；可延期或手动关闭。", section);
   if (live && service && group.status === "open") {
     button(controls, "编辑", () => service.openEdit(group.path));
     button(controls, "关闭组", () => service.closeGroup(group.path));

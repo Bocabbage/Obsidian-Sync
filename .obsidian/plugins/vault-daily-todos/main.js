@@ -52,8 +52,9 @@ module.exports = class VaultDailyTodos extends Plugin {
       const historyFiles = !manual && !before.includes(this.model.MARKER) ? [] : vault.getMarkdownFiles().filter(f => /^workspace\/daily\/\d{4}\/\d{4}-\d{2}\/\d{4}-\d{2}-\d{2}\.daily\.md$/.test(f.path) && f.path < file.path)
         .sort((a, b) => b.path.localeCompare(a.path)).slice(0, 45);
       const history = await Promise.all(historyFiles.map(async f => ({ markdown: await vault.read(f) })));
+      const groups = this.taskGroups?.readGroups ? (await this.taskGroups.readGroups()).map(r => r.group) : undefined;
       if (this.stopped) return null;
-      const plan = this.model.planDaily({ markdown: before, path: file.path, date, tasks, history, manual });
+      const plan = this.model.planDaily({ markdown: before, path: file.path, date, tasks, history, groups, manual });
       if (plan.errors.length) throw new Error(plan.errors.join("；"));
       if (plan.markdown !== before) await vault.process(file, current => {
         if (current !== before) throw new Error("Daily 正在编辑，未覆盖。请稍后使用续入命令");

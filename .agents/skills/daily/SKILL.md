@@ -33,7 +33,7 @@ agents/schema/templates/task-template.md
 - `跨日任务` 以三级高低优先级分组，各自下设四级 `WORK` / `LIFE`；`小任务` 使用现有视图与原条目分组，不再预留空的今日安排。空组可留空，保留用户已选分组；不新增 Task/Theme 分类字段、不批量重排历史。旧版 `当日任务`、`今日安排` 与折叠候选池继续兼容。
 - 可独立追踪子项的持续状态只放对应 Task 的 `## Todo`，每日用精确 `#^step-NNN` 回链（统一别名 `|明细`）并保存静态文案。创建时本地 Vault Daily Todos 插件一次性续入：父 Todo 按 Task 表格状态生成 `- [ ]`（待办）或 `- [/]`（进行中）；详情卡有 `**NOTES**`（兼容 `**REF**`）时展开 `- 📎【NOTES】` 文档列表，有未完成 `**子待办**` 时续入二级 Checkbox（保留 `[ ]` / `[/]`，不带出已完成/已取消项，无内容时不生成空占位行）。Agent 晨间先核对是否已生成，必要时用 `scripts/task-todo.mjs --file <今日Daily绝对路径>` 只读生成建议、应用差异，不重复复制。延期/暂停、去重与失败边界见 `agents/schema/workflows/task-todo.md`。
 - Task 的 `priority` 是任务池全局优先级，Daily 高低分组表示当天顺序，可以不同。
-- 任务池共享视图沿用 `date(created) <= this.date` 且 `(!closed OR date(closed) > this.date)`，不按当前 `status` 过滤，也不设条目上限；旧内嵌 Dataview 查询继续兼容。表中的 `status` 应标注为“当前状态”。当前关注组展开，全量池折叠；无当前组时全量池展开。未分组任务正常参与 Daily，自动续入不按组过滤。
+- 任务池共享视图沿用 `date(created) <= this.date` 且 `(!closed OR date(closed) > this.date)`，不按当前 `status` 过滤，也不设条目上限；旧内嵌 Dataview 查询继续兼容。表中的 `status` 应标注为“当前状态”。当前有效关注组（区间内周期组及开放长期组）展开并在组标题标注周期，全量池折叠；无当前有效组时全量池展开。晨间自动续入仅续入当前有效组内任务并在任务标题后附 `（📅 ...）` 周期区间；未分组或已过期组任务可随时手动拉入，任务状态不变，顶部「今日 DDL」仍全局提醒。
 
 状态约定：
 
@@ -139,7 +139,7 @@ Daily 不要求动作级 Theme 标记；Task.themes 只表示相关性，不能�
 
 ## 关注组
 
-维护关注组前阅读 `agents/schema/page-types/task-group.md`。用户决定创建、增删成员和关闭；季度 LIFE 和工作迭代可多个并行。仅把 Task 引用保存在组文件，不改 Task 优先级/状态、不自动创建 Theme。关闭保留组与成员，后续周期引用同一 Task。过去 Daily 的组名/成员读取当天快照，今日开放页保存当天最新范围；旧 Daily 不批量迁移。插件提供创建、管理、保存今日快照命令，视图渲染不写快照。
+维护关注组前阅读 `agents/schema/page-types/task-group.md`。用户决定创建（可勾选长期任务组 `kind: long-term`）、增删成员和关闭；周期组与长期组可多个并行。周期组超出 `end` 后自动退出当前 Daily 展示与晨间自动续入；未分组或已过期组任务状态不变，随时可手动拉入 Daily。复盘时若 `daily-review-check.mjs` 报告 `groupDeadlines`（开放周期组今日到期或已过期），须一并提醒用户关注组内未闭环任务并决定收口、延期、迁入新组或关闭组（提醒不阻止 Daily 收口）。仅把 Task 引用保存在组文件，不改 Task 优先级/状态、不自动创建 Theme。关闭保留组与成员，后续周期引用同一 Task。过去 Daily 的组名/成员读取当天快照，今日开放页保存当天最新范围；旧 Daily 不批量迁移。插件提供创建、管理、保存今日快照命令，视图渲染不写快照。
 
 ## 手写入口与 Todo 笔记
 

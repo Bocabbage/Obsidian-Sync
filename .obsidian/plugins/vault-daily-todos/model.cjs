@@ -1,5 +1,6 @@
 "use strict";
 
+const groupModel = require("../../../agents/views/overview/_views/task-pool/model.cjs");
 const MARKER = "<!-- task-todo:pending -->";
 const TASK_PATH = "workspace/tasks/TASK-\\d{6}-\\d{3}";
 const OWNER = new RegExp(`^\\s*(?:-\\s+)?\\[\\[(${TASK_PATH})(?:\\|[^\\]]+)?\\]\\]`);
@@ -264,7 +265,7 @@ function planDeadlines({ markdown, path, date, tasks }) {
   return { ...unchanged, markdown: markdown.slice(0, marker.index) + ddl.replaceAll("\n", eol) + markdown.slice(marker.index + block.length) };
 }
 
-function planDaily({ markdown, path, date, tasks, history = [], manual = false }) {
+function planDaily({ markdown, path, date, tasks, history = [], groups, manual = false }) {
   if (!eligibleDaily(markdown, path, date)) return { markdown, added: [], errors: [] };
   const ddl = planDeadlines({ markdown, path, date, tasks });
   if (ddl.errors.length || (!manual && !markdown.includes(MARKER))) return ddl;
@@ -284,6 +285,8 @@ function planDaily({ markdown, path, date, tasks, history = [], manual = false }
   for (const task of tasks.filter(Boolean)) {
     if (task.status !== "active" || !validDate(task.created) || task.created > date) continue;
     errors.push(...task.errors);
+    const win = Array.isArray(groups) ? groupModel.taskWindow(task.path + ".md", groups, date) : null;
+    if (win && !win.active) continue;
     const steps = task.steps.filter(step => [" ", "/"].includes(step.status) && step.created <= date && !step.paused && (!step.resume || step.resume <= date));
     const remaining = steps.filter(step => !current.items.some(item =>
       !item.sub && (
@@ -309,7 +312,8 @@ function planDaily({ markdown, path, date, tasks, history = [], manual = false }
         }
       }
       if (at === undefined) { errors.push(`${task.path} 缺 ${preference.priority}/${preference.group} 分组，未写入`); continue; }
-      addAt(at, `- [[${task.path}|${task.title.replaceAll("|", "／")}]]`);
+      const suffix = win ? groupModel.formatTaskWindow(win, date) : "";
+      addAt(at, `- [[${task.path}|${task.title.replaceAll("|", "／")}]]${suffix}`);
     }
     for (const step of remaining) {
       const mark = step.status === "/" ? "/" : " ";

@@ -22,9 +22,29 @@ function fixture() {
  const {TaskGroups}=sandbox.module.exports(sandbox.require('obsidian'));
  return {files,writes,events,commands,service:new TaskGroups(plugin),setDate:d=>now=d,intercept:f=>hook=f};
 }
-test('parallel groups, future groups and end reminders',()=>{
- const groups=[model.group(base(),path),model.group(base({title:'Release',end:'2026-10-20'}),path.replace('life','release')),model.group(base({start:'2026-11-01'}),path.replace('life','future')),model.group(base({status:'closed',closed:date}),path.replace('life','closed'))];
- assert.deepEqual(model.activeGroups(groups,date).map(g=>g.title),['Q4 LIFE','Release']);
+test('parallel groups, future groups, expired cycle exclusion, and long-term groups',()=>{
+ const groups=[
+  model.group(base(),path),
+  model.group(base({title:'Release',end:'2026-10-20'}),path.replace('life','release')),
+  model.group(base({title:'LongTerm',kind:'long-term',end:''}),path.replace('life','long')),
+  model.group(base({start:'2026-11-01'}),path.replace('life','future')),
+  model.group(base({status:'closed',closed:date}),path.replace('life','closed')),
+ ];
+ assert.deepEqual(model.activeGroups(groups,date).map(g=>g.title),['Q4 LIFE','LongTerm']);
+ assert.throws(()=>model.group(base({kind:'long-term',end:'2026-12-31'}),path));
+ assert.throws(()=>model.group(base({kind:'unknown'}),path));
+});
+test('taskWindow computes union across cycle groups, handles long-term and excludes expired/ungrouped',()=>{
+ const g1=model.group(base({title:'10.20',status:'closed',created:'2026-10-21',start:'2026-10-21',end:'',closed:'2026-11-19',tasks:[`[[${a.slice(0,-3)}]]`]}),path.replace('life','1020'));
+ const g2=model.group(base({title:'10.22',status:'open',created:'2026-12-09',start:'2026-12-08',end:'2026-12-25',tasks:[`[[${a.slice(0,-3)}]]`]}),path.replace('life','1022'));
+ const gLong=model.group(base({title:'Weekly',kind:'long-term',status:'open',created:'2026-11-02',start:'2026-11-02',end:'',tasks:[`[[${b.slice(0,-3)}]]`]}),path.replace('life','long'));
+ const wA=model.taskWindow(a,[g1,g2,gLong],'2026-12-21');
+ assert.equal(wA.active,true);
+ assert.equal(model.formatTaskWindow(wA,'2026-12-21'),'（📅 10-21 ～ 12-25）');
+ assert.equal(model.taskWindow(a,[g1,g2,gLong],'2026-12-26').active,false);
+ const wB=model.taskWindow(b,[g1,g2,gLong],'2026-12-26');
+ assert.equal(wB.active,true);
+ assert.equal(model.formatTaskWindow(wB,'2026-12-26'),'（📅 长期）');
 });
 test('member normalization and strict invalid data checks',()=>{
  assert.deepEqual(model.group(base({tasks:[`[[${a}|A]]`,a]}),path).tasks,[a]);
@@ -64,10 +84,21 @@ test('concurrent group and snapshot edits reject stale writes',async()=>{
  await f.service.snapshot();f.files.set(path,raw(base({title:'Next'})));f.intercept(file=>f.files.set(file.path,'Concurrent'));await assert.rejects(()=>f.service.snapshot());assert.equal(f.files.get(model.snapshotPath(date)),'Concurrent');
 });
 test('register lifecycle events and management commands',()=>{const f=fixture();f.service.install();assert.deepEqual(Object.keys(f.events),['create','modify','delete','rename']);assert.equal(f.commands.length,3);f.service.stop();});
-test('ungrouped active Task still automatically continues',()=>{
- const task=carry.taskTodos(`---\ntype: task\nstatus: active\ntitle: Ungrouped\npriority: normal\ncreated: ${date}\n---\n## Todo\n- [ ] Next ➕ ${date} ^step-001\n`,b);
- const text=`---\ntype: daily\ndate: ${date}\nstatus: open\n---\n## 跨日任务\n${carry.MARKER}\n### 1. 高优先级\n#### WORK\n#### LIFE\n### 2. 低优先级\n#### WORK\n#### LIFE\n## 小任务\n`;
- const result=carry.planDaily({markdown:text,path:daily,date,tasks:[task],history:[]});assert.deepEqual(result.errors,[]);assert.equal(result.added.length,1);assert.ok(result.markdown.includes(b.slice(0,-3)));
+test('planDaily filters by active groups, appends date window/long-term badge, and keeps global DDL reminders',()=>{
+ const gCycle=model.group(base({title:'10.22',created:date,start:'2026-10-10',end:'2026-10-31',tasks:[`[[${a.slice(0,-3)}]]`]}),path.replace('life','1022'));
+ const gLong=model.group(base({title:'Weekly',kind:'long-term',created:date,start:date,end:'',tasks:[`[[${b.slice(0,-3)}]]`]}),path.replace('life','long'));
+ const c='workspace/tasks/TASK-202610-003.md';
+ const taskA=carry.taskTodos(`---\ntype: task\nstatus: active\ntitle: CycleTask\npriority: high\ncreated: ${date}\n---\n## Todo\n- [ ] StepA ➕ ${date} ^step-001\n`,a);
+ const taskB=carry.taskTodos(`---\ntype: task\nstatus: active\ntitle: LongTask\npriority: normal\ncreated: ${date}\n---\n## Todo\n- [ ] StepB ➕ ${date} ^step-001\n`,b);
+ const taskC=carry.taskTodos(`---\ntype: task\nstatus: active\ntitle: UngroupedDDL\npriority: normal\ncreated: ${date}\n---\n## Todo\n- [ ] DueToday ➕ ${date} 📅 ${date} ^step-001\n`,c);
+ const text=`---\ntype: daily\ndate: ${date}\nstatus: open\n---\n<!-- task-ddl:pending -->\n## 任务池\n## 跨日任务\n${carry.MARKER}\n### 1. 高优先级\n#### WORK\n#### LIFE\n### 2. 低优先级\n#### WORK\n#### LIFE\n## 小任务\n`;
+ const result=carry.planDaily({markdown:text,path:daily,date,tasks:[taskA,taskB,taskC],history:[],groups:[gCycle,gLong]});
+ assert.deepEqual(result.errors,[]);
+ assert.deepEqual(result.added.map(x=>x.path),[a.slice(0,-3),b.slice(0,-3)]);
+ assert.ok(result.markdown.includes(`- [[${a.slice(0,-3)}|CycleTask]]（📅 10-10 ～ 10-31）`),result.markdown);
+ assert.ok(result.markdown.includes(`- [[${b.slice(0,-3)}|LongTask]]（📅 长期）`),result.markdown);
+ assert.ok(!result.markdown.split('## 跨日任务')[1].includes('UngroupedDDL'));
+ assert.ok(result.markdown.split('## 任务池')[0].includes('DueToday'), 'out-of-group DDL reminder must remain visible');
 });
 
 class Element {

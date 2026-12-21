@@ -164,7 +164,7 @@ Minimal + CSS snippets = 展示层
 
 ## 周期任务关注组
 
-[[workspace/task-groups/_Index|关注组]] 保存季度 LIFE、工作版本迭代等周期内的 Task 集合，可多个并行。Group 只影响 Daily 任务池展示，未分组任务照常安排和续入；关闭组不关闭任务。维护前阅读 [[agents/schema/page-types/task-group|Task Group 契约]]。每日组快照保存于 `workspace/daily/_meta/task-groups/`，过去或已关闭 Daily 不随当前成员变动；新视图复盘前须保存并检查最新快照。
+[[workspace/task-groups/_Index|关注组]] 保存周期迭代与长期任务（`kind: long-term`）的 Task 集合，可多个并行。当前有效组（区间内周期组与开放长期组）置顶展示并控制 Daily 晨间自动续入及任务标题日期区间；未分组或过期组任务不自动续入但状态不变，随时可手动拉入；关闭组不关闭任务。维护前阅读 [[agents/schema/page-types/task-group|Task Group 契约]]。每日组快照保存于 `workspace/daily/_meta/task-groups/`，过去或已关闭 Daily 不随当前成员变动；新视图复盘前须保存并检查最新快照。
 
 ## Daily 锻炼记录
 

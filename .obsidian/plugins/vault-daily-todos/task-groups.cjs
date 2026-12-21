@@ -21,11 +21,19 @@ class GroupEditor extends Modal {
     };
     const data = this.record?.data || {};
     const name = field("名称", "text", data.title || "");
-    name.placeholder = "例如：2026 Q4 · LIFE / 版本 2.8 · 核心任务";
+    name.placeholder = "例如：2026 Q4 · LIFE / 版本 2.8 · 核心任务 / 长期任务";
+    const longTermWrap = root.createEl("label");
+    longTermWrap.style.display = "block"; longTermWrap.style.marginBottom = "12px";
+    const longTerm = longTermWrap.createEl("input", { type: "checkbox" });
+    longTerm.checked = data.kind === "long-term";
+    longTermWrap.appendText(" 长期任务组（无结束日期，成员常驻续入 Daily）");
     const start = field("开始日期", "date", data.start || m.today());
-    const end = field("预计结束日期（可选，不会自动关闭）", "date", data.end || "");
+    const end = field("结束日期（周期组超出后不再自动续入 Daily；长期组留空）", "date", data.kind === "long-term" ? "" : (data.end || ""));
+    const syncLongTerm = () => { end.disabled = longTerm.checked; if (longTerm.checked) end.value = ""; };
+    syncLongTerm();
+    longTerm.addEventListener("change", syncLongTerm);
     const search = field("筛选任务", "search", "");
-    root.createEl("p", { text: "勾选关注的任务。未选中的任务仍可正常安排和自动续入 Daily。" });
+    root.createEl("p", { text: "勾选关注的任务。不在当前有效组内的任务不自动续入 Daily，但仍可手动拉入，且不改变任务状态。" });
     const list = root.createDiv(); list.style.maxHeight = "320px"; list.style.overflowY = "auto";
     const selected = new Set((data.tasks || []).map(m.taskPath));
     const choices = [];
@@ -49,7 +57,7 @@ class GroupEditor extends Modal {
     save.addEventListener("click", async () => {
       save.disabled = true;
       try {
-        await s.save(this.record, { title: name.value.trim(), start: start.value, end: end.value, tasks: [...selected].map(p => `[[${p.slice(0, -3)}]]`) });
+        await s.save(this.record, { title: name.value.trim(), kind: longTerm.checked ? "long-term" : "cycle", start: start.value, end: longTerm.checked ? "" : end.value, tasks: [...selected].map(p => `[[${p.slice(0, -3)}]]`) });
         this.close();
       } catch (error) { errorEl.textContent = error.message; save.disabled = false; }
     });
@@ -122,6 +130,8 @@ class TaskGroups {
       if (record && record.data.status !== "open") throw new Error("已关闭组保留历史，请创建新组");
       const path = record?.file.path || `${m.GROUP_DIR}/GROUP-${date.replaceAll("-", "")}-${globalThis.crypto.randomUUID()}.md`;
       const data = { ...(record?.data || { type: "task-group", status: "open", created: date }), ...values, updated: date };
+      if (data.kind === "cycle") delete data.kind;
+      if (data.kind === "long-term") data.end = "";
       const parsed = m.group(data, path);
       for (const member of parsed.tasks) {
         const file = this.vault.getAbstractFileByPath(member);

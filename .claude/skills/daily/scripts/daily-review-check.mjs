@@ -126,19 +126,38 @@ function buildReport(markdown, file) {
   const reviewDate = model.scalar(markdown, "date");
   const taskDeadlines = [];
   const taskDeadlineIssues = [];
+  const groupDeadlines = [];
   const taskFolder = join(vaultRoot, "workspace/tasks");
+  const taskByPath = new Map();
   // Current deadlines are actionable during an open review. Closed pages keep their history.
   if (model.scalar(markdown, "status") === "open" && model.validDate(reviewDate) && existsSync(taskFolder)) {
     for (const name of readdirSync(taskFolder).filter(name => /^TASK-\d{6}-\d{3}\.md$/.test(name))) {
       const path = `workspace/tasks/${name}`;
       const task = model.taskTodos(readFileSync(join(taskFolder, name), "utf8"), path);
-      if (!task || !["active", "blocked", "inbox"].includes(task.status)) continue;
+      if (!task) continue;
+      taskByPath.set(path, task);
+      if (!["active", "blocked", "inbox"].includes(task.status)) continue;
       taskDeadlineIssues.push(...task.errors.map(reason => ({ path, reason })));
       for (const step of task.steps) {
         if (step.due && step.due <= reviewDate && step.created <= reviewDate && [" ", "/"].includes(step.status)) {
           taskDeadlines.push({ path: task.path, title: task.title, id: step.id, text: step.label,
             due: step.due, state: step.due === reviewDate ? "今日到期" : "已逾期" });
         }
+      }
+    }
+    const groupFolder = join(vaultRoot, groupModel.GROUP_DIR);
+    if (existsSync(groupFolder)) {
+      for (const name of readdirSync(groupFolder).sort()) {
+        const gPath = `${groupModel.GROUP_DIR}/${name}`;
+        if (!groupModel.GROUP.test(gPath)) continue;
+        try {
+          const g = groupModel.parseGroupFrontmatter(readFileSync(join(groupFolder, name), "utf8"), gPath);
+          if (g.status !== "open" || g.kind === "long-term" || !g.end || g.created > reviewDate || g.end > reviewDate) continue;
+          const unfinished = g.tasks.map(p => taskByPath.get(p)).filter(t => t && ["active", "blocked", "inbox"].includes(t.status))
+            .map(t => ({ path: t.path, title: t.title, status: t.status }));
+          groupDeadlines.push({ path: g.path.replace(/\.md$/, ""), title: g.title, start: g.start, end: g.end,
+            state: g.end === reviewDate ? "今日到期" : "已过期", unfinished });
+        } catch {}
       }
     }
   }
@@ -171,7 +190,7 @@ function buildReport(markdown, file) {
   }
   return {
     closeable: moodIssues.length === 0 && unresolved.length === 0 && danglingHandoffs.length === 0 && taskTodoIssues.length === 0 && smallTaskIssues.length === 0 && taskGroupIssues.length === 0 && exerciseIssues.length === 0 && taskDeadlineIssues.length === 0,
-    moodIssues, unresolved, danglingHandoffs, taskTodoIssues, smallTaskIssues, taskGroupIssues, exerciseIssues, taskDeadlines, taskDeadlineIssues,
+    moodIssues, unresolved, danglingHandoffs, taskTodoIssues, smallTaskIssues, taskGroupIssues, exerciseIssues, taskDeadlines, taskDeadlineIssues, groupDeadlines,
   };
 }
 
@@ -179,6 +198,10 @@ function renderMarkdown(report) {
   const deadlineLines = [
     ...report.taskDeadlines.map(item => `- DDL ${item.state}（${item.due}） ${item.text} ↪ [[${item.path}#^${item.id}|明细]]`),
     ...report.taskDeadlineIssues.map(item => `- DDL 检查失败 ${item.reason}`),
+    ...(report.groupDeadlines || []).map(item => {
+      const summary = item.unfinished.length ? `未闭环 ${item.unfinished.length} 项：${item.unfinished.map(t => t.title).join("、")}` : "组内任务已全部闭环";
+      return `- 关注组 ${item.state}（${item.end}） ${item.title}（${summary}） ↪ [[${item.path}|组记录]]`;
+    }),
   ];
   if (report.closeable) return ["Daily 收口检查通过，可以关闭。", ...deadlineLines].join("\n");
 
