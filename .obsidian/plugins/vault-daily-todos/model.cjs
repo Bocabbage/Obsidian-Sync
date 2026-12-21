@@ -90,25 +90,29 @@ function stepDetails(markdown) {
       if (trailing) { id = id || trailing; i += 1; }
     }
     if (!id) continue;
-    const refs = [], subTodos = [];
-    let mode = "";
+    const notes = [], subTodos = [];
+    let mode = "", subIndent = -1;
     for (const rawLine of block.slice(1)) {
       const line = rawLine.replace(/^>[ \t]?/, "");
       const trimmed = line.trim();
       if (!trimmed) continue;
       if (/^(?:> ?)*\d+ \^step-\d{3,}\s*$/.test(trimmed)) continue;
-      if (/^(?:\*\*REF\*\*|#{3,6}\s+REF)$/i.test(trimmed)) { mode = "ref"; continue; }
-      if (/^(?:\*\*子待办\*\*|#{3,6}\s+子待办)$/.test(trimmed)) { mode = "subtodo"; continue; }
-      if (/^(?:\*\*(?:过程明细|过程记录)\*\*|#{3,6}\s+(?:过程明细|过程记录))$/.test(trimmed) || /^-\s+\*\*\[\[workspace\/daily\//.test(trimmed)) { mode = "log"; continue; }
-      if (mode === "ref") {
-        const ref = line.match(/^\s*-\s+(.+)$/)?.[1]?.trim();
-        if (ref) refs.push(ref);
+      if (/^(?:\*\*(?:NOTES|REF)[：:]?\*\*|#{3,6}\s+(?:NOTES|REF)[：:]?)$/i.test(trimmed)) { mode = "notes"; subIndent = -1; continue; }
+      if (/^(?:\*\*子待办[：:]?\*\*|#{3,6}\s+子待办[：:]?)$/.test(trimmed)) { mode = "subtodo"; subIndent = -1; continue; }
+      if (/^(?:\*\*[^*\n]+\*\*|#{3,6}\s+\S.*)$/.test(trimmed) || /^-\s+\*\*\[\[workspace\/daily\//.test(trimmed)) { mode = "other"; subIndent = -1; continue; }
+      if (mode === "notes") {
+        const note = line.match(/^\s*-\s+(.+)$/)?.[1]?.trim();
+        if (note) notes.push(note);
       } else if (mode === "subtodo") {
-        const sub = line.match(/^\s*-\s*\[([ xX/\->])\]\s+(.+)$/);
-        if (sub) subTodos.push({ status: sub[1].toLowerCase(), text: sub[2].trim() });
+        const sub = line.match(/^(\s*)-\s*\[([ xX/\->])\]\s+(.+)$/);
+        if (sub) {
+          const width = indentWidth(sub[1]);
+          if (subIndent < 0) subIndent = width;
+          if (width <= subIndent) subTodos.push({ status: sub[2].toLowerCase(), text: sub[3].trim() });
+        }
       }
     }
-    details.set(id, { refs, subTodos });
+    details.set(id, { notes, subTodos });
   }
   return details;
 }
@@ -117,9 +121,17 @@ function taskTodos(markdown, path) {
   if (!new RegExp(`^${TASK_PATH}\\.md$`).test(path) || scalar(markdown, "type") !== "task") return null;
   let inTodo = false;
   const steps = [], errors = [], ids = new Set();
-  const anchors = bodyLines(markdown).map(line => line.text.match(/^(?:(?:> ?)*\d+ )?\^(step-\d{3,})\s*$/)?.[1]).filter(Boolean);
+  const lines = bodyLines(markdown);
+  const anchors = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].text;
+    const inlineAnchor = line.match(/^(?:> ?)*\d+ \^(step-\d{3,})\s*$/)?.[1];
+    if (inlineAnchor) { anchors.push(inlineAnchor); continue; }
+    const tailAnchor = line.match(/^\^(step-\d{3,})\s*$/)?.[1];
+    if (tailAnchor && i > 0 && /^>/.test(lines[i - 1].text)) anchors.push(tailAnchor);
+  }
   const details = stepDetails(markdown);
-  for (const { raw, text, index } of bodyLines(markdown)) {
+  for (const { raw, text, index } of lines) {
     if (/^##\s/.test(text)) { inTodo = /^## Todo\s*$/.test(text); continue; }
     if (!inTodo) continue;
     let row = text;
@@ -155,7 +167,7 @@ function taskTodos(markdown, path) {
     ids.add(id);
     const detail = details.get(id);
     steps.push({ id, status, created, occurred, resume, completed, closed, ...(due ? { due } : {}),
-      ...(detail?.refs.length ? { refs: detail.refs } : {}),
+      ...(detail?.notes.length ? { notes: detail.notes } : {}),
       ...(detail?.subTodos.length ? { subTodos: detail.subTodos } : {}),
       paused: /\[carry::\s*paused\s*\]/.test(body),
       label: body.replace(/\s+\^step-\d{3,}\s*$/, "").replace(/(?:➕|✅|⏳|📅)\s*\d{4}-\d{2}-\d{2}/g, "")
@@ -198,7 +210,7 @@ function occurrences(markdown) {
     const links = [...check[3].matchAll(STEP)].map(m => ({ path: m[1], id: m[2] }));
     const directOwner = check[3].match(new RegExp(`\\[\\[(${TASK_PATH})(?:\\|[^\\]]+)?\\]\\]`))?.[1];
     if (!check[1]) { owner = directOwner || ""; parentIndent = -1; }
-    const sub = Boolean(owner && parentIndent >= 0 && width > parentIndent);
+    const sub = Boolean(owner && parentIndent >= 0 && width > parentIndent && links.length === 0);
     if (owner && !sub) parentIndent = width;
     result.push({ index, section, owner, priority, group, status: check[2].toLowerCase(), text: check[3], links, sub });
   }
@@ -301,10 +313,10 @@ function planDaily({ markdown, path, date, tasks, history = [], manual = false }
     }
     for (const step of remaining) {
       const mark = step.status === "/" ? "/" : " ";
-      addAt(at, `  - [${mark}] ${step.label}${step.due ? ` **📅 ${step.due}**` : ""} ↪ [[${task.path}#^${step.id}|待办]]`);
-      if (step.refs?.length) {
-        addAt(at, "    - 📎 REF");
-        for (const ref of step.refs) addAt(at, `      - ${ref}`);
+      addAt(at, `  - [${mark}] ${step.label}${step.due ? ` **📅 ${step.due}**` : ""} ↪ [[${task.path}#^${step.id}|明细]]`);
+      if (step.notes?.length) {
+        addAt(at, "    - 📎【NOTES】");
+        for (const note of step.notes) addAt(at, `      - ${note}`);
       }
       for (const sub of (step.subTodos || []).filter(sub => [" ", "/"].includes(sub.status))) {
         addAt(at, `    - [${sub.status}] ${sub.text}`);
