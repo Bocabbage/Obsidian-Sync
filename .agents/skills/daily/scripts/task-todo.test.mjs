@@ -260,6 +260,9 @@ created: 2026-09-01
 
 > [!note] 001 · 周期管理显示逻辑
 >
+> **CONCLUSION**
+> - [[不应被当成NOTES的结论链接]]
+>
 > **NOTES**
 > - [[2026-09-18-周期管理方案]]
 > - [[agents/schema/page-types/task-group|Task Group 契约]]
@@ -322,6 +325,7 @@ created: 2026-09-01
   assert.ok(!generated.markdown.includes("三级嵌套子项"));
   assert.ok(!generated.markdown.includes("不应被当成NOTES"));
   assert.ok(!generated.markdown.includes("不应被当成子待办"));
+  assert.ok(!generated.markdown.includes("不应被当成NOTES的结论链接"));
   assert.equal(generated.markdown.split("📎【NOTES】").length - 1, 1, "no empty NOTES placeholder for step-002");
 
   // Re-running manual carry is idempotent and does not duplicate already listed steps
