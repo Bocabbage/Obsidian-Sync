@@ -67,11 +67,58 @@ function tableStep(raw) {
   return `- [${status}] ${label} ➕ ${data.created}${flags}${completed ? ` ✅ ${completed}` : ""} ^${data.id}`;
 }
 
+function indentWidth(ws) {
+  let width = 0;
+  for (const ch of ws) width += ch === "\t" ? 4 - (width % 4) : 1;
+  return width;
+}
+
+function stepDetails(markdown) {
+  const details = new Map();
+  const lines = bodyLines(markdown);
+  let inDetails = false, i = 0;
+  while (i < lines.length) {
+    const { text } = lines[i];
+    if (/^##\s/.test(text)) { inDetails = /^## Todo 过程明细\s*$/.test(text); i += 1; continue; }
+    if (!inDetails) { i += 1; continue; }
+    if (!/^>\s*\[![^\]]+\]/.test(text)) { i += 1; continue; }
+    const block = [];
+    while (i < lines.length && /^>/.test(lines[i].text)) { block.push(lines[i].text); i += 1; }
+    let id = block.map(line => line.match(/^(?:> ?)*\d+ \^(step-\d{3,})\s*$/)?.[1]).find(Boolean);
+    if (i < lines.length) {
+      const trailing = lines[i].text.match(/^\^(step-\d{3,})\s*$/)?.[1];
+      if (trailing) { id = id || trailing; i += 1; }
+    }
+    if (!id) continue;
+    const refs = [], subTodos = [];
+    let mode = "";
+    for (const rawLine of block.slice(1)) {
+      const line = rawLine.replace(/^>[ \t]?/, "");
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      if (/^(?:> ?)*\d+ \^step-\d{3,}\s*$/.test(trimmed)) continue;
+      if (/^(?:\*\*REF\*\*|#{3,6}\s+REF)$/i.test(trimmed)) { mode = "ref"; continue; }
+      if (/^(?:\*\*子待办\*\*|#{3,6}\s+子待办)$/.test(trimmed)) { mode = "subtodo"; continue; }
+      if (/^(?:\*\*(?:过程明细|过程记录)\*\*|#{3,6}\s+(?:过程明细|过程记录))$/.test(trimmed) || /^-\s+\*\*\[\[workspace\/daily\//.test(trimmed)) { mode = "log"; continue; }
+      if (mode === "ref") {
+        const ref = line.match(/^\s*-\s+(.+)$/)?.[1]?.trim();
+        if (ref) refs.push(ref);
+      } else if (mode === "subtodo") {
+        const sub = line.match(/^\s*-\s*\[([ xX/\->])\]\s+(.+)$/);
+        if (sub) subTodos.push({ status: sub[1].toLowerCase(), text: sub[2].trim() });
+      }
+    }
+    details.set(id, { refs, subTodos });
+  }
+  return details;
+}
+
 function taskTodos(markdown, path) {
   if (!new RegExp(`^${TASK_PATH}\\.md$`).test(path) || scalar(markdown, "type") !== "task") return null;
   let inTodo = false;
   const steps = [], errors = [], ids = new Set();
-  const anchors = bodyLines(markdown).map(line => line.text.match(/^(?:> ?)*\d+ \^(step-\d{3,})\s*$/)?.[1]).filter(Boolean);
+  const anchors = bodyLines(markdown).map(line => line.text.match(/^(?:(?:> ?)*\d+ )?\^(step-\d{3,})\s*$/)?.[1]).filter(Boolean);
+  const details = stepDetails(markdown);
   for (const { raw, text, index } of bodyLines(markdown)) {
     if (/^##\s/.test(text)) { inTodo = /^## Todo\s*$/.test(text); continue; }
     if (!inTodo) continue;
@@ -106,7 +153,10 @@ function taskTodos(markdown, path) {
       errors.push(`${path}:${index + 1} 表格明细缺唯一兼容 block 锚点`); continue;
     }
     ids.add(id);
+    const detail = details.get(id);
     steps.push({ id, status, created, occurred, resume, completed, closed, ...(due ? { due } : {}),
+      ...(detail?.refs.length ? { refs: detail.refs } : {}),
+      ...(detail?.subTodos.length ? { subTodos: detail.subTodos } : {}),
       paused: /\[carry::\s*paused\s*\]/.test(body),
       label: body.replace(/\s+\^step-\d{3,}\s*$/, "").replace(/(?:➕|✅|⏳|📅)\s*\d{4}-\d{2}-\d{2}/g, "")
         .replace(/\[(?:resume|carry|closed|occurred)::[^\]]*\]/g, "").trim(),
@@ -117,17 +167,18 @@ function taskTodos(markdown, path) {
 }
 
 function occurrences(markdown) {
-  let section = "", priority = "high", group = "WORK", owner = "", pool = false;
+  let section = "", priority = "high", group = "WORK", owner = "", pool = false, parentIndent = -1;
   const result = [], locations = new Map();
   for (const { text, index } of bodyLines(markdown)) {
     const h2 = text.match(/^##\s+(.+)$/);
-    if (h2) { section = h2[1].trim(); owner = ""; pool = false; continue; }
+    if (h2) { section = h2[1].trim(); owner = ""; pool = false; parentIndent = -1; continue; }
     if (!["跨日任务", "当日任务"].includes(section)) continue;
     const h3 = text.match(/^###\s+(.+)$/);
     if (h3) pool = h3[1].includes("小任务待办池");
     if (pool) continue;
     if (/^#{3,6}\s/.test(text)) {
       owner = "";
+      parentIndent = -1;
       if (/高优先级/.test(text)) priority = "high";
       if (/低优先级/.test(text)) priority = "low";
       if (/\bWORK\s*$/.test(text)) group = "WORK";
@@ -137,15 +188,19 @@ function occurrences(markdown) {
     const owning = text.match(OWNER);
     if (owning) {
       owner = owning[1];
+      parentIndent = -1;
       locations.set(owner, { index, priority, group });
       continue;
     }
     const check = text.match(/^(\s*)-\s*\[([ xX/\->])\]\s*(.*)$/);
-    if (!check) { if (/^\S/.test(text) && text.trim()) owner = ""; continue; }
+    if (!check) { if (/^\S/.test(text) && text.trim()) { owner = ""; parentIndent = -1; } continue; }
+    const width = indentWidth(check[1]);
     const links = [...check[3].matchAll(STEP)].map(m => ({ path: m[1], id: m[2] }));
     const directOwner = check[3].match(new RegExp(`\\[\\[(${TASK_PATH})(?:\\|[^\\]]+)?\\]\\]`))?.[1];
-    if (!check[1]) owner = directOwner || "";
-    result.push({ index, section, owner, priority, group, status: check[2].toLowerCase(), text: check[3], links });
+    if (!check[1]) { owner = directOwner || ""; parentIndent = -1; }
+    const sub = Boolean(owner && parentIndent >= 0 && width > parentIndent);
+    if (owner && !sub) parentIndent = width;
+    result.push({ index, section, owner, priority, group, status: check[2].toLowerCase(), text: check[3], links, sub });
   }
   return { items: result, locations };
 }
@@ -155,42 +210,74 @@ function eligibleDaily(markdown, path, date) {
     scalar(markdown, "type") === "daily" && scalar(markdown, "date") === date && scalar(markdown, "status") === "open";
 }
 
+function planDeadlines({ markdown, path, date, tasks }) {
+  const unchanged = { markdown, added: [], errors: [] };
+  if (!eligibleDaily(markdown, path, date)) return unchanged;
+  const markers = [...markdown.matchAll(/^<!-- task-ddl:(pending|generated (\d{4}-\d{2}-\d{2})) -->(?=\r?$)/gm)];
+  if (!markers.length) return unchanged;
+  const invalid = message => ({ ...unchanged, errors: [message] });
+  if (markers.length !== 1) return invalid("今日 DDL 生成标记重复");
+  const [marker] = markers;
+  // Recognize only the generated header and its rows.
+  const generatedHeader = /^<!-- task-ddl:generated [\d-]+ -->\r?\n> \[!important\] 今日 DDL\r?\n> \*\*📅 [\d-]+\*\* · (?:创建时|当前)尚未完成的事项\r?\n>/;
+  const generatedRow = /^\r?\n(?:> 今天没有到期的未完成 Task Todo。|> - [^\r\n]+ ↪ \[\[workspace\/tasks\/TASK-\d{6}-\d{3}#\^step-\d+\|[^\r\n]+\]\])(?=\r?\n|$)/;
+  let block = marker[0];
+  if (marker[2]) {
+    const original = markdown.slice(marker.index);
+    block = original.match(generatedHeader)?.[0];
+    if (!block || marker[2] !== date) return invalid("今日 DDL 区结构不完整");
+    let row;
+    while ((row = original.slice(block.length).match(generatedRow))) block += row[0];
+  }
+
+  const dueToday = [], errors = [];
+  for (const task of tasks.filter(Boolean)) {
+    if (!["active", "blocked", "inbox"].includes(task.status) || !validDate(task.created) || task.created > date) continue;
+    errors.push(...task.errors);
+    for (const step of task.steps) {
+      if (step.due === date && step.created <= date && [" ", "/"].includes(step.status)) dueToday.push({ task, step });
+    }
+  }
+  if (errors.length) return { ...unchanged, errors };
+  dueToday.sort((a, b) => a.task.path.localeCompare(b.task.path) || a.step.id.localeCompare(b.step.id));
+  const ddl = [
+    `<!-- task-ddl:generated ${date} -->`,
+    "> [!important] 今日 DDL",
+    `> **📅 ${date}** · 当前尚未完成的事项`,
+    ">",
+    ...dueToday.map(({ task, step }) => `> - ${step.label} ↪ [[${task.path}#^${step.id}|${task.title.replaceAll("|", "／")} · 明细]]`),
+    ...(dueToday.length ? [] : ["> 今天没有到期的未完成 Task Todo。"]),
+  ].join("\n");
+  const eol = markdown.includes("\r\n") ? "\r\n" : "\n";
+  return { ...unchanged, markdown: markdown.slice(0, marker.index) + ddl.replaceAll("\n", eol) + markdown.slice(marker.index + block.length) };
+}
+
 function planDaily({ markdown, path, date, tasks, history = [], manual = false }) {
-  if (!eligibleDaily(markdown, path, date) || (!manual && !markdown.includes(MARKER))) return { markdown, added: [], errors: [] };
+  if (!eligibleDaily(markdown, path, date)) return { markdown, added: [], errors: [] };
+  const ddl = planDeadlines({ markdown, path, date, tasks });
+  if (ddl.errors.length || (!manual && !markdown.includes(MARKER))) return ddl;
+  const original = markdown;
+  markdown = ddl.markdown;
   const current = occurrences(markdown), prefs = new Map();
   for (const page of [...history].filter(p => validDate(scalar(p.markdown, "date")) && scalar(p.markdown, "date") < date)
     .sort((a, b) => scalar(a.markdown, "date").localeCompare(scalar(b.markdown, "date")))) {
     for (const [key, value] of occurrences(page.markdown).locations) prefs.set(key, value);
   }
   const added = [], errors = [], insertions = new Map();
-  const ddlMarker = "<!-- task-ddl:pending -->";
-  const dueToday = [];
-  if (markdown.includes(ddlMarker)) {
-    if (markdown.split(ddlMarker).length !== 2) errors.push("今日 DDL 生成标记重复");
-    for (const task of tasks.filter(Boolean)) {
-      if (!["active", "blocked", "inbox"].includes(task.status) || !validDate(task.created) || task.created > date) continue;
-      errors.push(...task.errors);
-      for (const step of task.steps) {
-        if (step.due === date && step.created <= date && [" ", "/"].includes(step.status)) {
-          dueToday.push({ task, step });
-        }
-      }
-    }
-    dueToday.sort((a, b) => a.task.path.localeCompare(b.task.path) || a.step.id.localeCompare(b.step.id));
-  }
   const lines = markdown.split(/\r?\n/);
   const addAt = (index, text) => insertions.set(index, [...(insertions.get(index) || []), text]);
   const sectionStart = lines.indexOf("## 跨日任务");
   const sectionEnd = lines.findIndex((line, i) => i > sectionStart && /^## /.test(line));
-  if (sectionStart < 0 || sectionEnd < 0) return { markdown, added: [], errors: ["跨日任务区结构不完整"] };
+  if (sectionStart < 0 || sectionEnd < 0) return { markdown: original, added: [], errors: ["跨日任务区结构不完整"] };
   for (const task of tasks.filter(Boolean)) {
     if (task.status !== "active" || !validDate(task.created) || task.created > date) continue;
     errors.push(...task.errors);
     const steps = task.steps.filter(step => [" ", "/"].includes(step.status) && step.created <= date && !step.paused && (!step.resume || step.resume <= date));
     const remaining = steps.filter(step => !current.items.some(item =>
-      item.links.some(link => link.path === task.path && link.id === step.id) ||
-      (item.owner === task.path && item.text.replace(/(?:==|\*\*)📅 (\d{4}-\d{2}-\d{2})(?:==|\*\*)/g, "📅 $1").replace(/<mark class="hltr-red">([^<]*)<\/mark>/g, "$1")
-        .replace(/(?:✅|📅)\s*\d{4}-\d{2}-\d{2}/g, "").trim() === step.label)));
+      !item.sub && (
+        item.links.some(link => link.path === task.path && link.id === step.id) ||
+        (item.owner === task.path && item.text.replace(/(?:==|\*\*)📅 (\d{4}-\d{2}-\d{2})(?:==|\*\*)/g, "📅 $1").replace(/<mark class="hltr-red">([^<]*)<\/mark>/g, "$1")
+          .replace(/(?:✅|📅)\s*\d{4}-\d{2}-\d{2}/g, "").trim() === step.label))));
     if (!remaining.length) continue;
     const existing = current.locations.get(task.path);
     const preference = existing || prefs.get(task.path) || { priority: task.priority === "high" ? "high" : "low", group: "WORK" };
@@ -213,23 +300,23 @@ function planDaily({ markdown, path, date, tasks, history = [], manual = false }
       addAt(at, `- [[${task.path}|${task.title.replaceAll("|", "／")}]]`);
     }
     for (const step of remaining) {
-      addAt(at, `  - [ ] ${step.label}${step.due ? ` **📅 ${step.due}**` : ""} ↪ [[${task.path}#^${step.id}|待办]]`);
+      const mark = step.status === "/" ? "/" : " ";
+      addAt(at, `  - [${mark}] ${step.label}${step.due ? ` **📅 ${step.due}**` : ""} ↪ [[${task.path}#^${step.id}|待办]]`);
+      if (step.refs?.length) {
+        addAt(at, "    - 📎 REF");
+        for (const ref of step.refs) addAt(at, `      - ${ref}`);
+      }
+      for (const sub of (step.subTodos || []).filter(sub => [" ", "/"].includes(sub.status))) {
+        addAt(at, `    - [${sub.status}] ${sub.text}`);
+      }
       added.push({ path: task.path, id: step.id });
     }
     addAt(at, "");
   }
   // Fail atomically: missing/ambiguous anchors must not silently drop a step.
-  if (errors.length) return { markdown, added: [], errors };
+  if (errors.length) return { markdown: original, added: [], errors };
   for (const [at, content] of [...insertions].sort((a, b) => b[0] - a[0])) lines.splice(at, 0, ...content);
-  const ddl = [
-    `<!-- task-ddl:generated ${date} -->`,
-    "> [!important] 今日 DDL",
-    `> **📅 ${date}** · 创建时尚未完成的事项`,
-    ">",
-    ...dueToday.map(({ task, step }) => `> - ${step.label} ↪ [[${task.path}#^${step.id}|${task.title.replaceAll("|", "／")} · 明细]]`),
-    ...(dueToday.length ? [] : ["> 今天没有到期的未完成 Task Todo。"]),
-  ].join("\n");
-  return { markdown: lines.join("\n").replace(MARKER, `<!-- task-todo:generated ${date} -->`).replace(ddlMarker, () => ddl), added, errors };
+  return { markdown: lines.join("\n").replace(MARKER, `<!-- task-todo:generated ${date} -->`), added, errors };
 }
 
 function reviewLinks(markdown, tasks) {
@@ -239,6 +326,7 @@ function reviewLinks(markdown, tasks) {
   const details = scalar(markdown, "status") === "open" && validDate(date) && date >= "2026-10-14";
   const problems = [];
   for (const item of occurrences(markdown).items) {
+    if (item.sub) continue;
     if (strict && item.section === "跨日任务" && item.owner && item.status === ">" && !item.links.length) {
       problems.push({ line: item.index + 1, text: item.text, reason: "跨日交接缺 Task Todo 精确锚点" });
     }
@@ -264,4 +352,4 @@ function reviewLinks(markdown, tasks) {
   return problems;
 }
 
-module.exports = { tableStep, MARKER, validDate, today, scalar, bodyLines, taskTodos, occurrences, eligibleDaily, planDaily, reviewLinks };
+module.exports = { tableStep, MARKER, validDate, today, scalar, bodyLines, taskTodos, occurrences, eligibleDaily, planDaily, planDeadlines, reviewLinks };

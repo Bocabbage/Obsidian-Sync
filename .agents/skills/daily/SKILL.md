@@ -31,7 +31,7 @@ agents/schema/templates/task-template.md
 - 稳定 DIDA 链接与独立专注统计由 Task Entity 承接；旧 Daily 任务区的直接关联继续兼容，小任务视图不自动参与专注归属。不要自动拉取 DIDA 今日任务。
 - DIDA 不是唯一来源，没有外部链接的本地任务完全合法。
 - `跨日任务` 以三级高低优先级分组，各自下设四级 `WORK` / `LIFE`；`小任务` 使用现有视图与原条目分组，不再预留空的今日安排。空组可留空，保留用户已选分组；不新增 Task/Theme 分类字段、不批量重排历史。旧版 `当日任务`、`今日安排` 与折叠候选池继续兼容。
-- 可独立追踪子项的持续状态只放对应 Task 的 `## Todo`，每日用精确 `#^step-NNN` 回链并保存静态文案。创建时本地 Vault Daily Todos 插件一次性续入；Agent 晨间先核对是否已生成，必要时用 `scripts/task-todo.mjs --file <今日Daily绝对路径>` 只读生成建议、应用差异，不重复复制。延期/暂停、去重与失败边界见 `agents/schema/workflows/task-todo.md`。
+- 可独立追踪子项的持续状态只放对应 Task 的 `## Todo`，每日用精确 `#^step-NNN` 回链并保存静态文案。创建时本地 Vault Daily Todos 插件一次性续入：父 Todo 按 Task 表格状态生成 `- [ ]`（待办）或 `- [/]`（进行中）；详情卡有 `**REF**` 时展开 `- 📎 REF` 文档列表，有未完成 `**子待办**` 时续入二级 Checkbox（保留 `[ ]` / `[/]`，不带出已完成/已取消项，无内容时不生成空占位行）。Agent 晨间先核对是否已生成，必要时用 `scripts/task-todo.mjs --file <今日Daily绝对路径>` 只读生成建议、应用差异，不重复复制。延期/暂停、去重与失败边界见 `agents/schema/workflows/task-todo.md`。
 - Task 的 `priority` 是任务池全局优先级，Daily 高低分组表示当天顺序，可以不同。
 - 任务池共享视图沿用 `date(created) <= this.date` 且 `(!closed OR date(closed) > this.date)`，不按当前 `status` 过滤，也不设条目上限；旧内嵌 Dataview 查询继续兼容。表中的 `status` 应标注为“当前状态”。当前关注组展开，全量池折叠；无当前组时全量池展开。未分组任务正常参与 Daily，自动续入不按组过滤。
 
@@ -63,7 +63,7 @@ Daily 的具体事项 Checkbox 不代表 Task Entity 或 DIDA 整体状态。不
 
 ## Task Todo 截止日期
 
-创建 Daily 时，模板导航后的 `<!-- task-ddl:pending -->` 由同一次 Task Todo 续入替换为「今日 DDL」Callout。只列 due 等于 Daily.date、创建时尚未完成的 Todo，范围为 active / blocked / inbox Task，包含暂停与未到 resume 的事项；已完成、已取消、未来及逾期事项跳过。日期统一加粗，事项链接原 step，作为普通列表展示。没有到期事项时显示空状态。该区域只生成一次，重复续入沿用创建时清单，过去或已关闭 Daily 保留原文。Agent 晨间核对生成结果，插件不可用时用同一个 task-todo.mjs 计划输出整理。手写新增 DDL 仍由晚间完整 DDL 检查覆盖。
+创建 Daily 时，模板导航后的「今日 DDL」列出当天到期且尚未完成的 Task Todo。今天的开放 Daily 会在 Task 创建或修改后重新生成该栏，纳入当天新增的 DDL，并移出已完成、已取消和已改期的事项。范围为 active / blocked / inbox Task，包含暂停与未到 resume 的事项。也可用续入命令同步，或用 task-todo.mjs 输出建议。过去或已关闭的 Daily 沿用原记录。
 
 每个 Task Todo 可选 DDL，精度为年月日。四列表格在 task-step 注释中保存 `"due":"YYYY-MM-DD"`，并在备注统一加粗显示 `**📅 YYYY-MM-DD**`；旧列表在事项原行写 `**📅 YYYY-MM-DD**`。两处日期须一致，未填写则按原规则处理。DDL 与 Task 全局 due、录入日、发生日和 resume 分别维护。新生成的 Daily occurrence 显示该 DDL。 加粗用于突出截止日期；当日重点继续按 Highlightr Red 识别。兼容读取既有纯文字及高亮日期。
 
@@ -145,7 +145,7 @@ Daily 不要求动作级 Theme 标记；Task.themes 只表示相关性，不能�
 
 新建 Task 和日常补录都在 `## Todo` 使用「事项｜状态｜完成时间｜备注」四列表格，每项一行。表头、分隔线和数据行之间不留空行，单元格中的竖线写成 `\|`，备注按来源日期组织并用 <br> 换行。保留 task-step 元数据、完成日链接和唯一的 ^step-NNN 兼容锚点。Daily review 只补尚未记录的过程笔记，保留原文和来源链接。详见 `agents/schema/workflows/task-todo.md`。
 
-每项 Todo 的过程明细按来源日期和原有层级写入同页的 `## Todo 过程明细`，表格负责汇总。已有过程笔记的事项，将唯一的 `^step-NNN` 放在对应明细块的编号行（例如 `> 015 ^step-015`），让 Daily 的「明细」直接跳到过程记录。表格备注可保留摘要或来源链接。复盘时先核对 Daily 内部步骤已按同一事项归档，再做收口检查。
+每项 Todo 的过程明细按来源日期和原有层级写入同页的 `## Todo 过程明细`，表格负责汇总。每个 `step-NNN` 的 Callout 详情卡可按需包含 `**REF**`（多篇关联文档）、`**子待办**`（可跨日继承的二级 Checkbox）和 `**过程明细**`（按来源日期记录的局部想法与过程）；唯一的 `^step-NNN` 推荐紧贴 Callout 末尾下一行（无空行，支持 Obsidian 悬停整卡预览），兼容既有块内编号行 `> 015 ^step-015`。复盘时把父 Todo 下的二级 Checkbox 同步进 `**子待办**`、把 `- 📎 REF` / `【NOTE】` 文档链接去重并入 `**REF**`、把其余普通列表归入 `**过程明细**`；父项收口后，其下未完成的二级 Checkbox 无需单独锚点，也不阻止收口。
 
 归档过程明细时，先用当前 Task 路径和 step ID 确认事项身份。只收录该事项下实际缩进的笔记，到下一个同级事项、分组或标题即停止。同级 Checkbox 各自归档，即使标题相似或外部链接相同。已有关联的表格备注也应有独立明细块，保持同一锚点。没有过程内容的事项保留定位锚点即可。收口前逐项核对明细里没有其他事项的记录。
 

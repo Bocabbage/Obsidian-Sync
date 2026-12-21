@@ -180,3 +180,44 @@ test("DDL review finds unplanned and paused deadlines, skips finished/future, pr
   assert.equal(run(markdown).closeable, false);
   assert.equal(run(markdown).taskDeadlineIssues.length, 1);
 });
+
+test("unfinished level-2 sub-todos under a closed parent step do not block Daily closing", t => {
+  const root = mkdtempSync(join(tmpdir(), "daily-subtodo-check-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "workspace/tasks"), { recursive: true });
+  const taskPath = "workspace/tasks/TASK-202609-001";
+  writeFileSync(join(root, taskPath + ".md"), [
+    "---", "type: task", "status: active", "created: 2026-09-01", "---",
+    "## Todo",
+    "- [/] 周期管理显示逻辑 ➕ 2026-09-01 ^step-001",
+  ].join("\n"));
+  const file = join(root, "workspace", "daily.md");
+  const base = [
+    "---", "type: daily", "date: 2026-10-14", "status: open", "---", "",
+    "> [!note] 今日心情", "> 平静", "",
+    "## 跨日任务",
+    `- [[${taskPath}|样例]]`,
+    `  - [>] 周期管理显示逻辑 ↪ [[${taskPath}#^step-001|明细]]`,
+    "    - 📎 REF",
+    "      - [[文档A]]",
+    "    - [x] 今天完成的子项",
+    "    - [/] 明天继续的子项",
+    "\t- [ ] 还没开始的子项",
+  ].join("\n");
+  writeFileSync(file, base);
+  const pass = spawnSync(process.execPath, [script, "--file", file, "--format", "json"], { encoding: "utf8" });
+  assert.equal(pass.stderr, "");
+  assert.equal(pass.status, 0);
+  const report = JSON.parse(pass.stdout);
+  assert.equal(report.closeable, true);
+  assert.deepEqual(report.unresolved, []);
+  assert.deepEqual(report.taskTodoIssues, []);
+
+  // Unfinished parent still blocks closing
+  writeFileSync(file, base.replace("  - [>] 周期管理显示逻辑", "  - [/] 周期管理显示逻辑"));
+  const fail = spawnSync(process.execPath, [script, "--file", file, "--format", "json"], { encoding: "utf8" });
+  assert.equal(fail.status, 2);
+  const failReport = JSON.parse(fail.stdout);
+  assert.equal(failReport.closeable, false);
+  assert.equal(failReport.unresolved.length, 1);
+});

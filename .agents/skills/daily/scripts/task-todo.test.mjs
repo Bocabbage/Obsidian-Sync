@@ -203,7 +203,7 @@ test("handwritten review is completed by adding a link, without requiring action
   assert.equal(model.occurrences(hand).items[0].text, "今天完成的局部排查");
 });
 
-test("Daily header freezes today's unfinished deadlines once, including blocked and paused tasks", () => {
+test("Daily header refreshes today's unfinished deadlines, including blocked and paused tasks", () => {
   const ddlDate = "2026-09-20";
   const active = parse([
     "- [ ] 到期 ➕ 2026-09-18 📅 2026-09-20 ^step-001",
@@ -223,8 +223,13 @@ test("Daily header freezes today's unfinished deadlines once, including blocked 
   assert.doesNotMatch(header, /已完成|已取消|逾期|未来/);
   assert.doesNotMatch(header, /\[ \]/);
   assert.ok(!result.added.some(item => item.path === blocked.path));
-  const frozen = plan([], { markdown: result.markdown, manual: true });
-  assert.equal(frozen.markdown, result.markdown);
+  const emptyHeader = plan([]).markdown;
+  const refreshed = plan([active, blocked], { markdown: emptyHeader });
+  assert.deepEqual(refreshed.added, []);
+  assert.equal(refreshed.markdown.split("## 任务池")[0], header);
+  assert.equal(refreshed.markdown.split("## 任务池")[1], emptyHeader.split("## 任务池")[1]);
+  const cleared = plan([], { markdown: refreshed.markdown });
+  assert.equal(cleared.markdown, emptyHeader);
   const empty = plan([]).markdown;
   assert.match(empty, /今天没有到期的未完成 Task Todo/);
   assert.equal(plan([active], { markdown: result.markdown, date: "2026-09-21", manual: true }).markdown, result.markdown);
@@ -234,4 +239,94 @@ test("Daily header freezes today's unfinished deadlines once, including blocked 
   assert.equal(bad.markdown, template);
   const duplicate = template.replace("<!-- task-ddl:pending -->", "<!-- task-ddl:pending -->\n<!-- task-ddl:pending -->");
   assert.equal(plan([active], { markdown: duplicate }).markdown, duplicate);
+});
+
+test("in-progress parent emits [/], expands REF and active sub-todos without empty placeholders, supports callout-tail anchors", () => {
+  const doc = `---
+type: task
+title: 样例
+status: active
+priority: high
+created: 2026-09-01
+---
+## Todo
+
+| 事项 | 状态 | 完成时间 | 备注 |
+|---|---|---|---|
+| 001 · 周期管理显示逻辑 <!-- task-step {"id":"step-001","created":"2026-09-18"} --> | 进行中 | — | [[workspace/daily/2026/2026-09/2026-09-18.daily\\|2026-09-18]] |
+| 002 · 纯单行待办 <!-- task-step {"id":"step-002","created":"2026-09-18"} --> | 待办 | — | [[workspace/daily/2026/2026-09/2026-09-18.daily\\|2026-09-18]] |
+
+## Todo 过程明细
+
+> [!note] 001 · 周期管理显示逻辑
+>
+> **REF**
+> - [[2026-09-18-周期管理方案]]
+> - [[agents/schema/page-types/task-group|Task Group 契约]]
+>
+> **子待办**
+> - [x] 已完成子项 ✅ 2026-09-19
+> - [/] 梳理长期任务边界
+> - [ ] 设计区间过滤规则
+> - [-] 已取消子项
+>
+> **过程明细**
+> - **[[workspace/daily/2026/2026-09/2026-09-19.daily|2026-09-19]]**
+>   - [ ] 过程日志里的历史 checkbox 不应续入
+>   - 一些过程想法
+^step-001
+
+> [!note] 002 · 纯单行待办
+>
+> 002 ^step-002
+>
+> - **[[workspace/daily/2026/2026-09/2026-09-18.daily|2026-09-18]]**
+`;
+  const parsed = model.taskTodos(doc, taskPath + ".md");
+  assert.deepEqual(parsed.errors, []);
+  assert.deepEqual(parsed.steps[0].refs, ["[[2026-09-18-周期管理方案]]", "[[agents/schema/page-types/task-group|Task Group 契约]]"]);
+  assert.equal(parsed.steps[0].subTodos.length, 4);
+  assert.equal(parsed.steps[1].refs, undefined);
+  assert.equal(parsed.steps[1].subTodos, undefined);
+
+  const generated = plan([parsed]);
+  assert.deepEqual(generated.errors, []);
+  assert.equal(generated.added.length, 2);
+  const expectedBlock = [
+    `  - [/] 周期管理显示逻辑 ↪ [[${taskPath}#^step-001|待办]]`,
+    "    - 📎 REF",
+    "      - [[2026-09-18-周期管理方案]]",
+    "      - [[agents/schema/page-types/task-group|Task Group 契约]]",
+    "    - [/] 梳理长期任务边界",
+    "    - [ ] 设计区间过滤规则",
+    `  - [ ] 纯单行待办 ↪ [[${taskPath}#^step-002|待办]]`,
+  ].join("\n");
+  assert.ok(generated.markdown.includes(expectedBlock), generated.markdown);
+  assert.ok(!generated.markdown.includes("已完成子项"));
+  assert.ok(!generated.markdown.includes("已取消子项"));
+  assert.ok(!generated.markdown.includes("历史 checkbox"));
+  assert.equal(generated.markdown.split("📎 REF").length - 1, 1, "no empty REF placeholder for step-002");
+
+  // Re-running manual carry is idempotent and does not duplicate already listed steps
+  assert.equal(plan([parsed], { markdown: generated.markdown, manual: true }).added.length, 0);
+});
+
+test("level-2 sub-todos under a parent step do not require ^step anchors during reviewLinks", () => {
+  const daily = `---
+date: 2026-10-14
+status: open
+---
+## 跨日任务
+- [[${taskPath}|任务]]
+  - [>] 周期管理显示逻辑 ↪ [[${taskPath}#^step-001|明细]]
+    - 📎 REF
+      - [[文档A]]
+    - [x] 已完成子项
+    - [/] 还在推进的子项
+\t- [ ] Tab 缩进的子项
+`;
+  assert.deepEqual(model.reviewLinks(daily, [parse(step)]), []);
+  const occ = model.occurrences(daily).items;
+  assert.equal(occ.filter(item => !item.sub).length, 1);
+  assert.equal(occ.filter(item => item.sub).length, 3);
 });

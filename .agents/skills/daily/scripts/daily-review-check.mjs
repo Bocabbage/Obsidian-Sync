@@ -109,7 +109,7 @@ function checkSmallTasks(markdown, file, vaultRoot) {
 
 function buildReport(markdown, file) {
   const moodIssues = checkMood(markdown);
-  const items = model.occurrences(markdown).items;
+  const items = model.occurrences(markdown).items.filter(item => !item.sub);
   const tasks = items.map(item => ({
     line: item.index + 1, section: item.section, status: item.status, text: item.text,
     owned: Boolean(item.owner || item.links.length || TASK_ENTITY_RE.test(item.text) || TODO_ITEM_RE.test(item.text)),
